@@ -11,18 +11,18 @@
 </style>
 </head>
 <body>
-<canvas id="tela" role="img" aria-label="Animação em ASCII: lírios brancos, rosas cor-de-rosa, mosquitinhos brancos e, por fim, um buquê com todas as flores e a mensagem: Para Lorena, com carinho, Amanda"></canvas>
+<canvas id="tela" role="img" aria-label="Animação em ASCII: lírios brancos, rosas cor-de-rosa, mosquitinhos brancos e, por fim, um buquê com todas as flores e a mensagem: Para Lorena, com carinho, Amanda. Depois, duas mulheres de costas, uma loira num balanço e uma de cabelo preto ao lado, veem as estações do ano passarem"></canvas>
 <script>
 'use strict';
 /*
   Cada flor é uma pequena malha 3D, desenhada num buffer com profundidade e
   depois convertida em caracteres: quanto mais luz, mais "denso" o caractere.
 
-  Teclas: 1, 2, 3, 4 = ir para a cena | R = recomeçar
+  Teclas: 1, 2, 3, 4, 5 = ir para a cena | R = recomeçar
 */
 
 // ---------- Ajustes fáceis ----------
-const DURACAO = [10, 10, 10];            // segundos das cenas 1, 2 e 3 (a 4 fica para sempre)
+const DURACAO = [10, 10, 10, 27.4];      // segundos das cenas 1 a 4 (a 5, do balanço, fica para sempre)
 const MENSAGEM = ["Para Lorena", "com carinho,", "Amanda"]; // aparece embaixo do buquê, no final
 const RAMPA = " .,:;-~=+*ox%#&@";       // do mais escuro ao mais claro
 const COR = {
@@ -221,6 +221,7 @@ function ajustar() {
   img = mctx.createImageData(cols, lins);
   const r = sorteio(7);
   ruido = Float32Array.from({ length: cols * lins }, r);
+  ajustarBalanco();
 }
 let pxX, pxY;                            // amostras por unidade em x e y
 function camera(meiaLarg, meiaAlt, centroY) {
@@ -527,12 +528,506 @@ function escrever(texto, letra, base, corpo, cor, g) { // g: 0 a 1, escrito da e
   }
 }
 
+// ---------- Cena 5: o balanço e as estações ----------
+// Pintada numa grade pequena (1 pixel = 1 pontinho) e ampliada com uma máscara de bolinhas.
+// Coordenadas: y de 0 (topo) a 1 (base); x = 0 no centro, na mesma unidade de y.
+const ESTACOES = [
+  { // primavera
+    ceu: [[92, 120, 140], [150, 172, 178]], luz: [255, 236, 232], mata: [[26, 52, 56], [66, 104, 96]], nevoa: [222, 226, 226],
+    agua: [[70, 156, 172], [22, 108, 140], [10, 62, 96]], grama: [[14, 42, 26], [42, 98, 40], [124, 182, 60], [214, 236, 124]],
+    folha: [[52, 14, 38], [138, 44, 92], [236, 120, 170], [255, 196, 218], [255, 238, 244]],
+    tronco: [[16, 9, 11], [58, 34, 30], [124, 84, 70]], sol: 0.75, flocos: 1,
+    loira: { roupa: [255, 128, 172], manga: 0, perna: 0 }, morena: { roupa: [178, 150, 240], manga: 0, perna: 0 } },
+  { // verão
+    ceu: [[44, 74, 70], [92, 128, 118]], luz: [236, 255, 214], mata: [[8, 30, 34], [34, 68, 66]], nevoa: [172, 200, 190],
+    agua: [[66, 170, 180], [14, 112, 142], [4, 58, 88]], grama: [[8, 26, 14], [28, 66, 20], [128, 168, 32], [226, 240, 104]],
+    folha: [[5, 18, 10], [22, 56, 18], [92, 138, 24], [184, 208, 52], [244, 250, 150]],
+    tronco: [[12, 6, 6], [46, 26, 20], [104, 64, 44]], sol: 1, flocos: 1,
+    loira: { roupa: [206, 196, 176], manga: 0, perna: 0 }, morena: { roupa: [246, 104, 98], manga: 0, perna: 0 } },
+  { // outono
+    ceu: [[104, 80, 70], [178, 138, 104]], luz: [255, 224, 160], mata: [[44, 24, 22], [124, 66, 36]], nevoa: [236, 206, 166],
+    agua: [[190, 150, 112], [64, 96, 112], [22, 46, 66]], grama: [[34, 17, 10], [92, 50, 18], [192, 126, 36], [250, 208, 100]],
+    folha: [[38, 8, 6], [120, 30, 12], [222, 92, 20], [255, 164, 40], [255, 226, 120]],
+    tronco: [[14, 7, 7], [52, 28, 21], [116, 70, 46]], sol: 0.9, flocos: 1,
+    loira: { roupa: [178, 40, 54], manga: 1, perna: 0.85 }, morena: { roupa: [200, 182, 150], manga: 1, perna: 0.85 } },
+  { // inverno
+    ceu: [[50, 64, 96], [128, 146, 178]], luz: [226, 236, 255], mata: [[40, 56, 80], [122, 142, 170]], nevoa: [224, 232, 244],
+    agua: [[178, 204, 222], [104, 146, 178], [62, 98, 136]], grama: [[70, 90, 134], [128, 150, 190], [208, 220, 238], [255, 255, 255]],
+    folha: [[84, 102, 140], [138, 158, 190], [206, 218, 236], [244, 248, 255], [255, 255, 255]],
+    tronco: [[16, 12, 17], [50, 41, 46], [108, 94, 98]], sol: 0.4, flocos: 0.22,
+    loira: { roupa: [214, 52, 90], manga: 1, perna: 1 }, morena: { roupa: [30, 112, 122], manga: 1, perna: 1 } }
+];
+const PELE = [208, 150, 120], MEIA = [50, 42, 56];
+const grade = document.createElement('canvas'), g2 = grade.getContext('2d', { willReadFrequently: true });
+const raios = [0, 1].map(() => document.createElement('canvas'));
+let troncoX, troncoL, gw, gh, ponto, mascara, fundos = [], meia, troca, acaso, pintor, ramos5;
+const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const dado = (a, b = 0) => { const s = sin(a * 127.1 + b * 311.7) * 43758.5453; return s - floor(s); };
+function rui(x, y) {
+  const i = floor(x), j = floor(y), u = x - i, v = y - j, p = u * u * (3 - 2 * u), q = v * v * (3 - 2 * v);
+  return lerp(lerp(dado(i, j), dado(i + 1, j), p), lerp(dado(i, j + 1), dado(i + 1, j + 1), p), q);
+}
+const nuvem = (x, y, n = 4) => { let s = 0, a = 0.5, t = 0; for (; n--; a /= 2, x = x * 2 + 17.3, y = y * 2 + 9.1) { s += a * rui(x, y); t += a; } return s / t; };
+const tom = (c, k) => { k = clamp(k) * (c.length - 1); const i = min(floor(k), c.length - 2); return mix(c[i], c[i + 1], k - i); };
+const sino = x => exp(-x * x);
+
+const LAGO = 0.485, CHAO = 0.885;        // linha da água e onde as duas pisam
+const beira = x => 0.690 + 0.014 * sin(x * 5 + 1) + 0.006 * sin(x * 13);
+const galho = x => 0.120 + 0.20 * pow(max(0, x + 0.04), 1.7) + 0.007 * sin(x * 24) + 0.05 * pow(max(0, -x - 0.10), 1.2);
+const copa = x => { const u = x / meia; return 0.150 + 0.17 * fase(-u, 0.22, 0.95) + 0.12 * fase(u, 0.40, 1) + 0.018 * sin(x * 17) + 0.012 * sin(x * 41 + 2); };
+
+function ajustarBalanco() {
+  ponto = max(3, Math.round(min(tela.width, tela.height) / 185));
+  gw = Math.ceil(tela.width / ponto); gh = Math.ceil(tela.height / ponto);
+  grade.width = gw; grade.height = gh; meia = gw / gh / 2; fundos = []; pintor = null;
+  troncoX = min(meia + 0.015, 0.50); troncoL = min(0.092, 0.05 + meia * 0.06);
+  troca = g2.createImageData(gw, gh); troca.data.fill(255);
+  acaso = Float32Array.from({ length: gw * gh }, (_, i) => dado(i % gw, floor(i / gw)));
+  const p = document.createElement('canvas'); p.width = p.height = ponto;
+  const c = p.getContext('2d');
+  c.fillStyle = 'rgba(0,0,0,.58)'; c.fillRect(0, 0, ponto, ponto);
+  c.globalCompositeOperation = 'destination-out';
+  c.beginPath(); c.arc(ponto / 2, ponto / 2, ponto * 0.47, 0, 7); c.fill();
+  mascara = ctx.createPattern(p, 'repeat');
+  // raios de luz com borda suave, em duas camadas que pulsam alternadas
+  raios.forEach((r, n) => {
+    r.width = gw; r.height = gh;
+    const k = r.getContext('2d'), im = k.createImageData(gw, gh);
+    const feixes = n ? [[0.16, .035, .5], [0.46, .06, .9], [0.80, .03, .45]] : [[0.03, .03, .4], [0.30, .05, .8], [0.63, .045, .7]];
+    for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+      const x = (i + .5 - gw / 2) / gh, y = (j + .5) / gh, q = y - 0.09;
+      if (q < 0) continue;
+      const s = (x + 0.015) / (0.05 + q); // leque que nasce no vão da copa
+      let l = 0;
+      for (const [c0, w, a] of feixes) l += a * sino((s - c0) / w);
+      im.data.set([255, 255, 255, 255 * clamp(l * fase(q, 0, 0.06) * (1 - fase(y, 0.45, 0.86)) * 0.42)], (j * gw + i) * 4);
+    }
+    k.putImageData(im, 0, 0);
+  });
+  // ramos pendurados: muitos à esquerda (chorão), franja curta no resto da copa
+  ramos5 = [];
+  const r = sorteio(42), nE = Math.round(34 + meia * 62), nF = Math.round(30 + meia * 46);
+  for (let i = 0; i < nE + nF; i++) {
+    const longo = i < nE, u = longo ? -lerp(0.34, 1.02, r()) : lerp(-1, 1, r()), x = u * meia;
+    if (!longo && abs(x - 0.09) < 0.15) continue;
+    const perto = r();
+    ramos5.push({ x, y: copa(x) - 0.035 - 0.05 * r(), c: longo ? (0.07 + 0.25 * r() * fase(-u, 0.28, 0.6)) : 0.025 + 0.06 * r(),
+      luz: 0.26 + 0.60 * perto * (0.5 + nuvem(x * 9, 3, 2)), f: r() * 7, lado: r() < .5 ? 1 : -1, s: r() });
+  }
+  ramos5.sort((a, b) => a.luz - b.luz);
+}
+
+function* pintar(n) {                    // pinta o cenário de uma estação, em pedacinhos
+  const E = ESTACOES[n], im = g2.createImageData(gw, gh), D = im.data, inv = n === 3;
+  const PX = x => floor(gw / 2 + x * gh), PY = y => floor(y * gh);
+  const por = (i, j, c, a = 1) => {
+    if (i < 0 || j < 0 || i >= gw || j >= gh) return;
+    const o = (j * gw + i) * 4;
+    D[o] += (c[0] - D[o]) * a; D[o+1] += (c[1] - D[o+1]) * a; D[o+2] += (c[2] - D[o+2]) * a;
+  };
+  const tx = troncoX, lt = troncoL;
+  const luzChao = (x, y) => {            // 0 = sombra da árvore, 1 = sol; borda recortada como folhagem
+    const q = (y - 0.69) / 0.31, e = 0.45 + q;
+    const m = nuvem(x * 3.4 / e + 7, y * 10 / e, 3) + (nuvem(x * 22 / e, y * 46 / e, 2) - .5) * 0.34;
+    const sombra = 0.30 * sino((x - 0.10) / 0.42) * sino((y - 0.875) / 0.085);
+    return fase(m - sombra + 0.10 * sino(q / 0.16), 0.40, 0.50);
+  };
+  // 1. céu, mata distante, névoa, lago e gramado
+  for (let j = 0; j < gh; j++) {
+    for (let i = 0; i < gw; i++) {
+      const x = (i + .5 - gw / 2) / gh, y = (j + .5) / gh;
+      let c = tom(E.ceu, y * 1.9 + (nuvem(x * 3, y * 4, 3) - .5) * 0.5);
+      c = mix(c, E.luz, 0.50 * sino(x / 0.22) * sino((y - 0.10) / 0.16));
+      for (let k = 0; k < 3; k++) {      // três fileiras de árvores, cada vez mais escuras
+        const s = 5 + k * 3, topo = 0.335 + k * 0.042 + 0.10 * (nuvem(x * s + k * 31, k, 2) - .5) - 0.030 * abs(sin(x * (21 + k * 9) + 3 * rui(x * 9, k))) - 0.016 * dado(i, k);
+        if (y > topo) c = mix(mix(E.mata[1], E.ceu[1], 0.55 - k * 0.25), E.mata[0], clamp(k * 0.30 + (y - topo) * 2.6 + (nuvem(x * 46, y * 24 + k * 9, 2) - .5) * 0.8));
+      }
+      if (y < LAGO) c = mix(c, E.nevoa, exp(-(LAGO - y) / 0.030) * (0.42 + 0.35 * nuvem(x * 5, y * 18, 2)));
+      else {
+        const q = (y - LAGO) / 0.21, on = nuvem(x * (9 - q * 3), y * 95, 3) - .5;
+        c = tom(E.agua, q * 0.85 + on * 0.75 + 0.04);
+        // reflexo da mata e da copa, quebrado pelas ondas
+        const refl = fase(nuvem(x * 7 + on * 0.8, 4, 2) + on * .5, 0.30, 0.62) * (1 - fase(q, 0.16, 0.55));
+        c = mix(c, tinta(E.mata[0], 1.25), refl * 0.55);
+        c = mix(c, E.folha[inv ? 1 : 2], 0.28 * fase(nuvem(x * 13, y * 60, 2), 0.50, 0.72) * fase(q, 0.55, 1) * fase(-x / meia, -0.1, 0.8));
+        c = mix(c, E.nevoa, sino(q / 0.07) * 0.75);
+        // clarão do sol: mancha de brilhos que se juntam
+        const b = sino((x + meia * 0.40) / (min(0.17, meia * 0.42) + 0.08 * q)) * sino((q - 0.50) / 0.25);
+        c = mix(c, mix(E.agua[0], E.luz, 0.5), b * 0.50);
+        const ond = nuvem(x * 46, y * 170, 2) + (dado(i, j) - .5) * 0.22;
+        if (b > 0.06 && ond < 0.20 + b * 0.26) c = mix(c, [255, 255, 250], 0.45 + 0.5 * clamp((0.24 + b * 0.26 - ond) * 6));
+      }
+      const bx = beira(x);
+      if (y > bx) {
+        const q = (y - bx) / (1 - bx), l = luzChao(x, y);
+        c = tom(E.grama, lerp(0.04 + 0.22 * nuvem(x * 9, y * 22, 3), 0.50 + 0.42 * nuvem(x * 8 + 5, y * 18, 3), l) + (dado(i, j) - .5) * 0.12);
+        if (q < 0.03) c = tinta(c, 0.7);
+      }
+      const o = (j * gw + i) * 4; D[o] = c[0]; D[o+1] = c[1]; D[o+2] = c[2]; D[o+3] = 255;
+    }
+    if (j % 3 === 2) yield;
+  }
+  const rnd = sorteio(900 + n);
+  // 2. folhinhas de capim, de trás para a frente
+  const nc = floor(gw * gh * 0.11);
+  for (let k = 0; k < nc; k++) {
+    const q = pow(k / nc, 0.85), x = (rnd() * 2 - 1) * meia, b = beira(x), y = lerp(b, 1.03, q), l = luzChao(x, min(y, 1));
+    const h = inv ? (rnd() < 0.06 ? 2 + q * 4 : 1) : 1 + q * 4.5 * (0.4 + rnd()) * gh / 190, t0 = lerp(0.10, 0.62, l) + (rnd() - .5) * 0.22;
+    const i = PX(x), j = PY(y), torto = rnd() < 0.35 ? (rnd() < .5 ? 1 : -1) : 0;
+    for (let a = 0; a < h; a++) {
+      const c = inv && h > 1.5 ? [132, 112, 104] : tom(E.grama, t0 + 0.26 * a / h);
+      por(i + (a > h * 0.6 ? torto : 0), j - a, c, 0.85);
+    }
+    if (k % 400 === 0) yield;
+  }
+  // florzinhas, folhas caídas e montinhos de neve
+  const nf = floor([130, 46, 420, 60][n] * (0.45 + meia));
+  for (let k = 0; k < nf; k++) {
+    const q = k / nf, x = (rnd() * 2 - 1) * meia, y = lerp(beira(x) + 0.015, 0.995, q), i = PX(x), j = PY(y), g = q > 0.45, z = rnd();
+    if (n === 2) { const c = tom(E.folha, 0.35 + z * 0.6); por(i, j, c); if (g) { por(i + 1, j, tinta(c, 0.8)); if (z > .5) por(i, j - 1, c); } continue; }
+    if (inv) { for (let a = -3; a <= 3; a++) por(i + a, j - (abs(a) < 2 ? 1 : 0), [255, 255, 255], 0.7); continue; }
+    const c = n ? (z < .6 ? [255, 250, 236] : [255, 214, 70]) : z < .4 ? [255, 255, 255] : z < .75 ? [255, 140, 188] : [206, 160, 255];
+    if (!g) { por(i, j, c); continue; }
+    for (let a = 1; a < 4; a++) por(i, j + a, tom(E.grama, 0.45));
+    por(i, j, [255, 206, 70]); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) por(i + a, j + b, c);
+  }
+  yield;
+  // 3. tronco com casca, raízes, musgo e luz na borda; depois os galhos
+  for (let j = 0; j < gh; j++) for (let i = PX(tx - lt * 3); i <= min(gw - 1, PX(tx + lt * 3)); i++) {
+    const x = (i + .5 - gw / 2) / gh, y = (j + .5) / gh;
+    const raiz = pow(clamp((y - 0.66) / 0.17), 2.2), w = lt * (1 + 1.0 * raiz + 0.55 * exp(-y * 8)) + 0.006 * (nuvem(y * 22, x < tx ? 1 : 9, 2) - .5);
+    const cx = tx + 0.014 * sin(y * 7 + 1), d = (x - cx) / w;
+    const pe = 0.815 + 0.035 * abs(sin(d * 5.2 + 0.6)) - 0.03 * d * d + 0.008 * dado(i);
+    if (abs(d) > 1 || y > pe) continue;
+    const a = d * 8 + (nuvem(d * 3, y * 9, 2) - .5) * 4.0 + raiz * d * 3, fenda = abs(nuvem(a, y * 11, 3) - .5);
+    let l = 0.10 + fenda * 2.6 + 0.16 * (nuvem(x * 70, y * 34, 2) - .5) - 0.16 * (d + 1) * 0.5;
+    if (fenda < 0.045) l *= 0.25;
+    l += 0.50 * fase(-d, 0.80, 0.98) * nuvem(x * 30, y * 24, 2); // luz que vem do lago
+    const no = hypot((d + 0.05) * 2.3, (y - 0.40) * 34 + sin(d * 9) * .15); if (no < 1) l = no < 0.6 ? 0.02 : 0.5;
+    let c = tom(E.tronco, l);
+    const mu = nuvem(x * 24 + 5, y * 15, 3) + (dado(i, j) - .5) * 0.26 - 0.10 * d + 0.12 * raiz;
+    if (n < 2 && mu > 0.60) c = mix(c, tom(E.grama, 0.22 + fenda * 1.5 + (dado(j, i) - .5) * 0.2), 0.70);
+    if (inv && (-d + (nuvem(x * 40, y * 30, 2) - .5) * 0.7 + (dado(i, j) - .5) * 0.25 > 0.84 || raiz > 0.2 && fenda + (dado(j, i) - .5) * .1 > 0.17)) c = tom(E.grama, 0.7 + 0.3 * dado(i, j));
+    if (y > pe - 0.02) c = mix(c, tom(E.grama, 0.3), 0.45);
+    por(i, j, c);
+  }
+  yield;
+  const risco = (x, y, x2, y2, w, w2) => { // pedaço de galho, com neve em cima no inverno
+    const N = Math.ceil(hypot(x2 - x, y2 - y) * gh * 1.3) + 1;
+    for (let a = 0; a <= N; a++) {
+      const q = a / N, g = max(0.5, lerp(w, w2, q) * gh), i = PX(lerp(x, x2, q)), m = lerp(y, y2, q) * gh;
+      for (let b = -g; b <= g; b++) por(i, floor(m + b), tom(E.tronco, 0.52 - 0.42 * b / g + (dado(i, floor(b)) - .5) * 0.35));
+      if (inv) for (let b = 1; b <= 1 + g * 0.5; b++) por(i, floor(m - g - b + 0.6), [246, 250, 255], 0.95);
+    }
+  };
+  const rama = (x, y, ang, L, w, k) => {
+    const x2 = x + cos(ang) * L, y2 = y + sin(ang) * L; risco(x, y, x2, y2, w, w * 0.7);
+    if (k > 0) for (let a = 0, m = rnd() < 0.35 ? 3 : 2; a < m; a++) rama(x2, y2, ang + (a % 2 ? 1 : -1) * (0.2 + rnd() * 0.6), L * (0.62 + rnd() * 0.25), w * 0.66, k - 1);
+  };
+  for (let k = 0; k < 5 + meia * 12; k++) { // galhos menores, entre as folhas ou nus no inverno
+    rama((rnd() * 2 - 1) * meia, -0.03, PI / 2 + (rnd() - .5) * 1.9, inv ? 0.06 + rnd() * 0.04 : 0.05, 0.0055, inv ? 4 : 1); yield;
+  }
+  // 4. copa: tufos de folhas, dos escuros (fundo) aos iluminados (frente)
+  const raioMedio = 0.034, nt = floor(2 * meia * 0.24 / (raioMedio * raioMedio) * 3.3 * E.flocos), tufos = [];
+  for (let k = 0; k < nt; k++) {
+    const x = (rnd() * 2 - 1) * (meia + 0.02), b = copa(x), y = -0.02 + pow(rnd(), 0.8) * (b + 0.015);
+    let l = fase(nuvem(x * 4.2 + 11, y * 6.5, 3) + (rnd() - .5) * 0.16, 0.34, 0.66);
+    l = l * 0.85 + 0.30 * sino((y - b) / 0.05) * fase(-x / meia, 0.15, 0.6); // a beirada do chorão brilha
+    tufos.push({ x, y, l, r: raioMedio * (0.55 + rnd() * 0.8) });
+  }
+  tufos.sort((a, b) => a.l - b.l);
+  if (!inv) {                            // fundo escuro da copa, com vãos de céu
+    for (let i = 0; i < gw; i++) {
+      const x = (i + .5 - gw / 2) / gh, b = copa(x) - 0.03;
+      for (let j = 0; j < b * gh; j++) {
+        const y = j / gh; if (nuvem(x * 9 + 40, y * 11, 3) > 0.64) continue;
+        por(i, j, tom(E.folha, 0.05 + 0.14 * dado(i, j)), clamp((b - y) / 0.03) * 0.95);
+      }
+    }
+    yield;
+  }
+  let feito = false;
+  const galhao = () => {                 // galho grosso onde o balanço está preso
+    feito = true;
+    const g = x => 0.005 + 0.019 * pow(clamp((x + 0.28) / 0.75), 0.8), p = 0.012;
+    for (let a = -0.27 * min(1, meia / 0.4); a < tx; a += p) risco(a, galho(a), a + p, galho(a + p), g(a), g(a + p));
+    for (const [x, d, L] of [[-0.13, 2.6, .07], [0.20, -2.2, .06], [-0.02, -2.4, .05], [0.30, 2.3, .05]]) if (inv || d < 0) rama(x, galho(x), d, L, 0.004, 2);
+  };
+  for (const t of tufos) {
+    if (!feito && t.l > 0.45) galhao();
+    if (!inv && feito && t.x > -0.24 && t.x < tx && abs(t.y - galho(t.x)) < (abs(t.x - 0.09) < 0.13 ? 0.046 : 0.034) && rnd() < (abs(t.x - 0.09) < 0.13 ? 0.95 : 0.78)) continue;
+    const N = floor(t.r * t.r * gh * gh * 2.3), luzT = 0.06 + 0.74 * t.l;
+    for (let k = 0; k < N; k++) {
+      const a = rnd() * 2 * PI, r = pow(rnd(), 0.6) * (1 + 0.25 * sin(a * 5 + t.x * 90)), dx = cos(a) * r, dy = sin(a) * r * 0.78;
+      const l = luzT * (0.70 + 0.55 * (-dy * 0.8 - dx * 0.35)) + (rnd() - .5) * 0.20 + (rnd() > 0.95 ? 0.16 : 0);
+      const i = PX(t.x + dx * t.r), j = PY(t.y + dy * t.r), c = tom(E.folha, l);
+      por(i, j, c); if (rnd() < 0.35) por(i + (rnd() < .5 ? 1 : 0), j + 1, tinta(c, 0.82));
+    }
+    if (rnd() < 0.10) yield;
+  }
+  if (!feito) galhao();
+  // luz desfocada atravessando as folhas
+  if (!inv) for (let k = 0; k < 10 + meia * 26; k++) {
+    const x = (rnd() * 2 - 1) * meia, y = rnd() * 0.13, r = 0.004 + rnd() * rnd() * 0.016;
+    for (let j = PY(y - r); j <= PY(y + r); j++) for (let i = PX(x - r); i <= PX(x + r); i++) {
+      const d = hypot((i - gw / 2) / gh - x, j / gh - y) / r;
+      if (d < 1 && nuvem(i * 0.5, j * 0.5, 2) > 0.46) por(i, j, mix(E.folha[4], E.luz, 0.6), 0.75 * (1 - d * 0.75));
+    }
+  }
+  // 5. vinheta: cantos mais escuros
+  for (let j = 0, o = 0; j < gh; j++) for (let i = 0; i < gw; i++, o += 4) {
+    const u = (i / gw - .5) * 2, v = (j / gh - .5) * 2, k = 1 - 0.34 * fase(hypot(u * 0.85, v * 0.8), 0.60, 1.25);
+    D[o] *= k; D[o+1] *= k; D[o+2] *= k;
+  }
+  fundos[n] = im;
+}
+function preparar(ms) {                  // adianta a pintura dos cenários sem travar a animação
+  const fim = performance.now() + ms;
+  while (performance.now() < fim) {
+    if (!pintor) { const n = [0, 1, 2, 3].find(k => !fundos[k]); if (n === undefined) return; pintor = pintar(n); }
+    if (pintor.next().done) pintor = null;
+  }
+}
+function fundo(n) { while (!fundos[n]) preparar(50); return fundos[n]; }
+
+// Figuras, de costas. Unidade = altura de uma pessoa em pé.
+function forma(pts, cor) {               // contorno fechado e suavizado
+  const n = pts.length; g2.beginPath();
+  for (let i = 0; i <= n; i++) {
+    const a = pts[i % n], b = pts[(i + 1) % n], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    i ? g2.quadraticCurveTo(a[0], a[1], mx, my) : g2.moveTo(mx, my);
+  }
+  g2.fillStyle = Array.isArray(cor) ? css(cor) : cor; g2.fill();
+}
+function traco(pts, larg, cor, a = 1) {
+  g2.beginPath(); g2.moveTo(...pts[0]);
+  if (pts.length === 3) g2.quadraticCurveTo(...pts[1], ...pts[2]); else pts.slice(1).forEach(p => g2.lineTo(...p));
+  g2.lineWidth = larg; g2.lineCap = g2.lineJoin = 'round'; g2.strokeStyle = css(cor, a); g2.stroke();
+}
+function volume(cor, l) {                // tecido com sombra de um lado e luz na borda do outro
+  const g = g2.createLinearGradient(-l, 0, l, 0);
+  for (const [p, k] of [[0, .62], [.22, .78], [.5, .92], [.82, 1.05], [1, 1.22]]) g.addColorStop(p, css(tinta(cor, k).map(v => min(255, v))));
+  return g;
+}
+function membro(pts, larg, cor) {        // braço ou perna com volume
+  const d = larg * 0.16, m = pts.map(p => [p[0] + d, p[1]]);
+  traco(pts, larg, tinta(cor, 0.74)); traco(m, larg * 0.66, cor);
+  traco(m.map(p => [p[0] + d, p[1]]), larg * 0.20, mix(cor, [255, 250, 235], 0.45), 0.8);
+}
+function sapato(x, y) { traco([[x, y], [x * 1.04, y + 0.020]], 0.040, [58, 30, 32]); traco([[x + 0.008, y + 0.002], [x + 0.008, y + 0.012]], 0.010, [132, 80, 74]); }
+function cabelo(comp, larg, cores, t, vento) { // mechas separadas, do topo da cabeça (y = 0) às pontas
+  const [sombra, base, claro, brilho] = cores;
+  forma([[0, 0.0], [0.040, 0.004], [0.056, 0.045], [0.056, 0.10], [larg * .86, comp * 0.62], [larg * 0.62 + vento, comp * 0.93], [vento, comp * 0.97],
+    [-larg * 0.62 + vento, comp * 0.93], [-larg * .86, comp * 0.62], [-0.056, 0.10], [-0.056, 0.045], [-0.040, 0.004]], sombra);
+  const N = 15;
+  for (let i = 0; i < N; i++) {
+    const u = (i / (N - 1)) * 2 - 1, r = dado(i, 51), v = vento * (0.7 + r * .6) + sin(t * 1.7 + i * 0.8) * 0.004;
+    const fim = comp * (0.93 + 0.09 * dado(i, 52) - 0.07 * u * u), cor = mix(base, i % 3 === 1 ? claro : sombra, i % 3 ? 0.55 : 0.1);
+    g2.beginPath(); g2.moveTo(u * 0.030 + 0.004, 0.012 + 0.012 * u * u);
+    g2.bezierCurveTo(u * 0.062, 0.045, u * larg * 0.98, comp * 0.45, u * larg * 0.86 + v, fim);
+    g2.lineWidth = 0.013; g2.lineCap = 'round'; g2.strokeStyle = css(cor); g2.stroke();
+  }
+  for (const [a, b, o] of [[-0.030, -0.012, .25], [0.014, 0.040, .55]]) traco([[a, 0.060], [(a + b) / 2, 0.046], [b, 0.058]], 0.012, brilho, o); // brilho no alto
+  traco([[0.044, 0.085], [larg * 0.80, comp * 0.5], [larg * 0.74 + vento, comp * 0.88]], 0.008, brilho, 0.7);
+}
+const PRETO = [[12, 9, 16], [30, 24, 36], [74, 66, 96], [142, 136, 176]];
+const LOIRO = [[138, 92, 42], [206, 156, 80], [246, 208, 128], [255, 240, 186]];
+function vestido(c, o, comp, s, barra) { // o = altura dos ombros; s = balanço da saia
+  const y = v => o + v, E = tinta(c.roupa, 0.60), C = mix(c.roupa, [255, 255, 255], 0.45);
+  forma([[-0.028, y(-.034)], [0.028, y(-.034)], [0.100, y(-.006)], [0.104, y(0.07)], [0.064, y(0.18)], [0.066, y(0.20)], [-0.066, y(0.20)], [-0.064, y(0.18)], [-0.104, y(0.07)], [-0.100, y(-.006)]], volume(c.roupa, 0.10));
+  forma([[-0.062, y(0.19)], [0.062, y(0.19)], [0.104, y(0.285)], [barra * 0.92 + s * .6, y(comp * 0.72)], [barra + s, y(comp)], [barra * 0.4 + s, y(comp + 0.014)], [s, y(comp + 0.006)],
+    [-barra * 0.4 + s, y(comp + 0.014)], [-barra + s, y(comp)], [-barra * 0.92 + s * .6, y(comp * 0.72)], [-0.104, y(0.285)]], volume(c.roupa, barra));
+  for (let i = -3; i <= 3; i++) {        // pregas
+    const u = i / 3.6, f = [u * barra + s, y(comp - 0.006)];
+    traco([[u * 0.055, y(0.21)], [u * 0.115, y(0.30)], f], 0.010, E, 0.55);
+    traco([[u * 0.055 + .012, y(0.22)], [u * 0.115 + .014, y(0.31)], [f[0] + .014, f[1]]], 0.007, C, 0.28);
+  }
+  traco([[-barra + s + .012, y(comp - .004)], [s, y(comp + .012)], [barra + s - .012, y(comp - .004)]], 0.008, C, 0.8); // barra
+  traco([[0, y(0.0)], [0, y(0.17)]], 0.006, E, 0.8); // costura das costas
+  traco([[-0.058, y(0.188)], [0, y(0.200)], [0.058, y(0.188)]], 0.020, E); // faixa e lacinho
+  for (const l of [-1, 1]) {
+    traco([[0, y(0.196)], [l * 0.030, y(0.172)], [l * 0.034, y(0.200)]], 0.012, C);
+    traco([[0, y(0.200)], [l * 0.014 + s * .2, y(0.25)], [l * 0.022 + s * .4, y(0.295)]], 0.010, C, 0.9);
+  }
+}
+function emPe(c, t) {
+  const v = sin(t * 1.1) * 0.016 + 0.012, s = v * 0.8, resp = sin(t * 1.5) * 0.0015;
+  const perna = mix(PELE, MEIA, c.perna), braco = mix(PELE, tinta(c.roupa, 0.92), c.manga);
+  for (const l of [-1, 1]) { membro([[l * 0.036, 0.56], [l * 0.044, 0.78], [l * 0.034, 0.945]], 0.044, perna); sapato(l * 0.036, 0.955); }
+  for (const l of [-1, 1]) {
+    membro([[l * 0.094, 0.190 + resp], [l * 0.130, 0.32], [l * 0.112, 0.455]], 0.033, braco);
+    traco([[l * 0.112, 0.465], [l * 0.108, 0.492]], 0.024, PELE); traco([[l * 0.106, 0.49], [l * 0.104, 0.506]], 0.012, tinta(PELE, 0.85));
+  }
+  vestido(c, 0.180 + resp, 0.555, s, 0.128);
+  if (c.perna > 0.9) traco([[-0.062, 0.158], [0, 0.176], [0.062, 0.158]], 0.036, [236, 226, 214], (c.perna - .9) * 10); // cachecol
+  cabelo(0.350, 0.066, PRETO, t, v);
+}
+function sentada(c, t, v, corda) {       // origem: centro do assento
+  const perna = mix(PELE, MEIA, c.perna), braco = mix(PELE, tinta(c.roupa, 0.92), c.manga), o = -0.325;
+  for (const l of [-1, 1]) {
+    const p = v * 1.1 + sin(t * 1.4 + l) * 0.008;
+    membro([[l * 0.042, 0.02], [l * 0.048 + p * .4, 0.16], [l * 0.034 + p, 0.290]], 0.042, perna); sapato(l * 0.036 + p, 0.300);
+  }
+  traco([[-corda - 0.022, 0.014], [corda + 0.022, 0.014]], 0.026, [84, 50, 32]); // tábua
+  traco([[-corda - 0.022, 0.004], [corda + 0.022, 0.004]], 0.014, [214, 160, 104]);
+  vestido(c, o, 0.410, v * 0.5, 0.122);
+  for (const l of [-1, 1]) {             // braços segurando as cordas
+    membro([[l * 0.094, o + 0.012], [l * 0.172, o + 0.145], [l * (corda - .004), o + 0.020]], 0.032, braco);
+    traco([[l * corda, o + 0.012], [l * corda, o - 0.018]], 0.030, PELE);
+    for (let d = 0; d < 3; d++) traco([[l * corda - .012, o + 0.008 - d * .011], [l * corda + .012, o + 0.008 - d * .011]], 0.004, tinta(PELE, 0.7));
+  }
+  if (c.perna > 0.9) traco([[-0.060, o - 0.022], [0, o - 0.004], [0.060, o - 0.022]], 0.036, [250, 240, 226], (c.perna - .9) * 10);
+  g2.save(); g2.translate(0, o - 0.180); cabelo(0.232, 0.055, LOIRO, t, v * 0.7); g2.restore(); // loiro, médio, pouco volume
+}
+function gato(t) {                       // gatinho preto escondido na sombra
+  const P = [13, 12, 18], r = sin(t * 1.3) * 0.25;
+  traco([[0.30, 0.95], [0.72, 1.02], [0.70 + r * .4, 0.62 + abs(r) * .3]], 0.11, P);
+  forma([[-0.26, 1], [-0.28, 0.72], [-0.17, 0.42], [0.17, 0.42], [0.28, 0.72], [0.30, 1]], P);
+  forma([[-0.27, 0.30], [-0.27, -0.06], [-0.10, 0.09], [0.10, 0.09], [0.27, -0.06], [0.27, 0.30], [0.16, 0.48], [-0.16, 0.48]], P);
+  traco([[0.24, 0.55], [0.30, 0.75], [0.30, 0.92]], 0.05, [70, 66, 92], 0.8);
+}
+
+const T_ESTACAO = 10;                    // segundos de cada estação
+function balanco(t) {
+  const pos = t / T_ESTACAO, n0 = floor(pos) % 4, n1 = (n0 + 1) % 4, w = fase(pos % 1, 0.70, 1);
+  const A = ESTACOES[n0], B = ESTACOES[n1], peso = n => (n === n0 ? 1 - w : 0) + (n === n1 ? w : 0);
+  const X = x => gw / 2 + x * gh, Y = y => y * gh;
+  g2.setTransform(1, 0, 0, 1, 0, 0);
+  g2.globalCompositeOperation = 'source-over'; g2.globalAlpha = 1;
+  if (w <= 0) g2.putImageData(fundo(n0), 0, 0);
+  else {                                 // a estação muda ponto a ponto, cada um no seu tempo
+    const P = fundo(n0).data, Q = fundo(n1).data, D = troca.data;
+    for (let i = 0, o = 0; i < gw * gh; i++, o += 4) {
+      const k = clamp((w * 1.25 - acaso[i]) * 4);
+      D[o] = P[o] + (Q[o] - P[o]) * k; D[o+1] = P[o+1] + (Q[o+1] - P[o+1]) * k; D[o+2] = P[o+2] + (Q[o+2] - P[o+2]) * k;
+    }
+    g2.putImageData(troca, 0, 0);
+  }
+
+  // brilhos piscando na água, mais juntos no clarão do sol
+  const gelo = 1 - 0.75 * peso(3), nb = floor(260 + 260 * meia);
+  for (let i = 0; i < nb; i++) {
+    const f = pow(max(0, sin(t * (0.9 + dado(i, 3) * 1.8) + i * 2.4)), 4) * gelo;
+    if (f < 0.10) continue;
+    const solto = i % 4 === 0, q = solto ? dado(i, 2) : 0.5 + (dado(i, 2) + dado(i, 8) - 1) * 0.42;
+    const x = solto ? (dado(i, 1) - .5) * 2 * meia : -meia * 0.40 + (dado(i, 1) + dado(i, 7) - 1) * (0.22 + q * .10);
+    if (abs(x - troncoX) < troncoL * 1.2) continue;
+    const px = X(x + sin(t * 0.4 + i) * 0.004) | 0, py = Y(LAGO + 0.012 + q * 0.175) | 0;
+    g2.fillStyle = css([255, 255, 244], f); g2.fillRect(px, py, i % 3 ? 1 : 2, 1);
+    if (f > 0.85 && i % 9 === 0) { g2.fillStyle = css([255, 255, 244], 0.5); g2.fillRect(px - 1, py, 3, 1); g2.fillRect(px, py - 1, 1, 3); }
+  }
+  for (let i = 0; i < 34; i++) {         // ondinhas
+    const q = dado(i, 61), x = ((dado(i, 62) + t * 0.006 * (1 + q)) % 1 * 2 - 1) * meia, l = 2 + 7 * q * dado(i, 63);
+    if (abs(x - troncoX) < troncoL * 1.7) continue;
+    g2.fillStyle = css(mix(A.agua[0], B.agua[0], w), 0.45 * gelo * (0.5 + 0.5 * sin(t + i)));
+    g2.fillRect(X(x) | 0, Y(LAGO + 0.02 + q * 0.17) | 0, l, 1);
+  }
+  g2.globalCompositeOperation = 'lighter'; // raios de sol
+  raios.forEach((r, i) => { g2.globalAlpha = lerp(A.sol, B.sol, w) * (0.62 + 0.38 * sin(t * 0.55 + i * 2.4)); g2.drawImage(r, 0, 0); });
+  g2.globalAlpha = 1; g2.globalCompositeOperation = 'source-over';
+
+  // chorão e franja da copa, com folhinhas dos dois lados e vento
+  const seco = lerp(n0 === 3 ? 0.35 : 1, n1 === 3 ? 0.35 : 1, w), paleta = [A, B].map(E => Array.from({ length: 12 }, (_, i) => css(tom(E.folha, i / 11))));
+  for (const r of ramos5) {
+    if (r.s > seco) continue;
+    const N = floor(r.c * gh);
+    for (let j = 0; j < N; j++) {
+      const q = j / N, vento = (sin(t * 0.9 + r.x * 7 + q * 1.6) * 0.012 + sin(t * 2.1 + r.f) * 0.003) * q * r.c * 6, z = dado(j, r.f * 10);
+      const l = r.luz * (0.62 + 0.50 * z) + 0.10 * q, p = paleta[dado(j * 1.3, r.f) < w ? 1 : 0], x = X(r.x + vento) | 0, y = Y(r.y) + j | 0;
+      g2.fillStyle = p[min(11, l * 11 | 0)]; g2.fillRect(x, y, 1, 1);
+      if (z > 0.45 && j % 2) { g2.fillStyle = p[min(11, l * 13 | 0)]; g2.fillRect(x + (j % 4 === 1 ? r.lado : -r.lado), y, 1, z > .8 ? 2 : 1); }
+    }
+  }
+
+  // pessoas
+  const alt = 0.45 * gh, sx = 0.094, sy = 0.728, corda = 0.160, mx = -0.118;
+  const roupa = k => ({ roupa: mix(A[k].roupa, B[k].roupa, w), manga: lerp(A[k].manga, B[k].manga, w), perna: lerp(A[k].perna, B[k].perna, w) });
+  const ang = sin(t * 1.55) * 0.060, prof = sin(t * 1.55 + 0.5), topo = galho(sx), L = sy - topo;
+  g2.fillStyle = 'rgba(0,0,0,.38)';
+  for (const [x, r] of [[mx, 0.19], [sx + ang * L * .9, 0.21]]) { g2.beginPath(); g2.ellipse(X(x), Y(CHAO + 0.004), alt * r, alt * 0.034, 0, 0, 7); g2.fill(); }
+  g2.save(); g2.translate(X(mx), Y(CHAO) - alt); g2.scale(alt, alt); emPe(roupa('morena'), t); g2.restore();
+
+  g2.save();                             // balanço: pêndulo preso no galho
+  g2.translate(X(sx), Y(topo)); g2.rotate(-ang);
+  const z = 1 + prof * 0.035, Lz = L * gh * (1 - 0.018 * prof * prof), fio = max(1.1, gh * 0.0075);
+  for (const l of [-1, 1]) {
+    const x0 = l * corda * alt, y0 = (galho(sx + l * corda * 0.45) - topo) * gh, x1 = x0 * z;
+    traco([[x0, y0], [x1, Lz]], fio, [150, 106, 70]);
+    for (let a = y0; a < Lz - 2; a += 4) { // fios trançados
+      const q = (a - y0) / (Lz - y0), x = lerp(x0, x1, q); traco([[x - fio * .2, a], [x + fio * .2, a + 1.6]], fio * 0.7, [240, 204, 150]);
+    }
+    traco([[x0, y0 - gh * 0.016], [x0, y0 + gh * 0.012]], fio * 2.1, [176, 128, 84]); // voltas no galho
+    traco([[x1, Lz - gh * 0.014], [x1, Lz]], fio * 2.0, [226, 184, 130]); // nó na tábua
+  }
+  g2.translate(0, Lz); g2.scale(alt * z, alt * z);
+  sentada(roupa('loira'), t, -cos(t * 1.55) * 0.045, corda);
+  g2.restore();
+
+  // gatinho: quase só os olhos aparecem, e ele pisca
+  const gx = min(0.33, meia - 0.075), gs = 0.062 * gh, gy = 0.955 * gh - gs;
+  g2.save(); g2.translate(X(gx), gy); g2.scale(gs, gs); gato(t); g2.restore();
+  if (t % 4.3 > 0.16) {
+    const u = max(1, Math.round(gs * 0.10)); g2.fillStyle = '#f6ffc4';
+    for (const l of [-1, 1]) g2.fillRect(Math.round(X(gx) + l * gs * 0.13 - u / 2), Math.round(gy + gs * 0.23), u, u);
+  }
+
+  // capim na frente dos pés
+  for (let i = 0; i < 120; i++) {
+    const x = lerp(-0.23, 0.22, dado(i, 21)), q = dado(i, 23), N = Math.ceil((0.008 + 0.024 * dado(i, 22)) * gh * (1 - 0.5 * peso(3))), y = CHAO + 0.008 + 0.022 * q;
+    for (let j = 0; j < N; j++) {
+      const l = 0.16 + 0.22 * dado(i, 24) + 0.36 * j / N;
+      g2.fillStyle = css(mix(tom(A.grama, l), tom(B.grama, l), w));
+      g2.fillRect(X(x + sin(t * 1.3 + x * 20) * 0.005 * j / N) | 0, Y(y) - j | 0, 1, 1);
+    }
+  }
+
+  // o que cai do céu em cada estação
+  const cai = (n, qtd, vel, vai, grande, cor) => {
+    const p = peso(n); if (p <= 0) return;
+    qtd = Math.round(qtd * (0.5 + meia));
+    for (let i = 0; i < qtd * p; i++) {
+      const v = vel * (0.6 + 0.8 * dado(i, 31)), y = (dado(i, 32) + t * v) % 1.05, gira = sin(t * 2.2 + i * 1.7);
+      const x = ((dado(i, 33) + t * 0.012 * (1 + dado(i, 34))) % 1 * 2 - 1) * meia * 1.05 + sin(t * 1.4 + i * 1.9) * vai, g = dado(i, 36) < grande;
+      g2.fillStyle = css(tinta(cor(i), 0.86 + 0.14 * gira), 0.95);
+      g2.fillRect(X(x) | 0, Y(y) | 0, g && gira > -0.2 ? 2 : 1, g && gira < 0.5 ? 2 : 1);
+    }
+  };
+  cai(0, 60, 0.055, 0.020, 0.55, i => i % 3 ? [255, 180, 210] : [255, 236, 244]);
+  cai(1, 5, 0.060, 0.034, 1, i => tom(ESTACOES[1].folha, 0.6 + 0.3 * dado(i, 35)));
+  cai(2, 56, 0.075, 0.032, 0.8, i => tom(ESTACOES[2].folha, 0.45 + 0.45 * dado(i, 35)));
+  cai(3, 260, 0.085, 0.012, 0.22, () => [255, 255, 255]);
+  if (peso(1) > 0) for (let i = 0; i < 50; i++) { // luzinhas do verão
+    const f = pow(max(0, sin(t * 1.2 + i * 2.1)), 3) * peso(1);
+    g2.fillStyle = css([255, 252, 180], f);
+    g2.fillRect(X((dado(i, 41) * 2 - 1) * meia + sin(t * .5 + i) * .015) | 0, Y(0.30 + 0.66 * dado(i, 42) + cos(t * .6 + i) * .012) | 0, 1, 1);
+  }
+
+  const entra = clamp(t / 2.2);          // os pontinhos acendem aos poucos
+  if (entra < 1) {
+    const im = g2.getImageData(0, 0, gw, gh), D = im.data;
+    for (let i = 0; i < gw * gh; i++) {
+      const k = clamp((entra * 1.35 - acaso[i]) / 0.35);
+      D[i*4] *= k; D[i*4+1] *= k; D[i*4+2] *= k;
+    }
+    g2.putImageData(im, 0, 0);
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(grade, 0, 0, gw * ponto, gh * ponto);
+  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.40; // compensa a luz que a máscara tira
+  ctx.drawImage(grade, 0, 0, gw * ponto, gh * ponto);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.fillStyle = mascara; ctx.fillRect(0, 0, tela.width, tela.height);
+}
+
 // ---------- Linha do tempo ----------
-const INICIO = [0, DURACAO[0], DURACAO[0] + DURACAO[1], DURACAO[0] + DURACAO[1] + DURACAO[2]];
+const INICIO = [0]; DURACAO.forEach((d, i) => INICIO.push(INICIO[i] + d));
 function quadro(T) {
+  let c = 4; while (c > 0 && T < INICIO[c]) c--;
+  const t = T - INICIO[c];
+  if (c === 4) return balanco(t);
+  if (!congelado) preparar(4);           // vai pintando os cenários do balanço aos poucos
   buf.fill(0); zb.fill(-100); peca = 1;
-  let c = 3; while (c > 0 && T < INICIO[c]) c--;
-  const t = T - INICIO[c], apagar = c < 3 ? clamp((t - DURACAO[c] + 1.4) / 1.3) : 0;
+  const apagar = clamp((t - DURACAO[c] + 1.4) / 1.3);
   if (c === 0) { camera(1.55, 1.15, 0.0); LIRIOS.forEach(f => haste(f, t)); }
   else if (c === 1) { camera(1.5, 1.12, 0.0); ROSAS.forEach(f => haste(f, t)); }
   else if (c === 2) { camera(1.5, 1.25, 0.1); MOSQ.forEach(r => ramo(r, t, 0.070, 0.012)); }
@@ -547,9 +1042,9 @@ function quadro(T) {
   imprimir(apagar);
 }
 
-ajustar();
 // #t=12 congela a animação no segundo 12 (útil para tirar uma foto da tela)
 const congelado = /#t=([\d.]+)/.exec(location.hash);
+ajustar();
 let zero = performance.now(), ultimo = 0;
 function laco(agora) {
   requestAnimationFrame(laco);
@@ -562,7 +1057,7 @@ if (congelado) quadro(+congelado[1]);
 else {
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key >= '1' && e.key <= '4') zero = performance.now() - INICIO[e.key - 1] * 1000;
+    if (e.key >= '1' && e.key <= '5') zero = performance.now() - INICIO[e.key - 1] * 1000;
     if (e.key === 'r' || e.key === 'R') zero = performance.now();
   });
   requestAnimationFrame(laco);
