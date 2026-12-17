@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flores em ASCII</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; }
+</style>
+</head>
+<body>
+<canvas id="tela" role="img" aria-label="Animação em ASCII: lírios brancos, rosas cor-de-rosa, mosquitinhos brancos e, por fim, um buquê com todas as flores e a mensagem: Para Lorena, com carinho, Amanda"></canvas>
+<script>
+'use strict';
+/*
+  Cada flor é uma pequena malha 3D, desenhada num buffer com profundidade e
+  depois convertida em caracteres: quanto mais luz, mais "denso" o caractere.
+
+  Teclas: 1, 2, 3, 4 = ir para a cena | R = recomeçar
+*/
+
+// ---------- Ajustes fáceis ----------
+const DURACAO = [10, 10, 10];            // segundos das cenas 1, 2 e 3 (a 4 fica para sempre)
+const MENSAGEM = ["Para Lorena", "com carinho,", "Amanda"]; // aparece embaixo do buquê, no final
+const RAMPA = " .,:;-~=+*ox%#&@";       // do mais escuro ao mais claro
+const COR = {
+  lirio:  [255, 253, 246], miolo: [190, 215, 120], antera: [225, 120, 40],
+  rosa:   [255, 98, 160], rosaClara: [255, 170, 205], rosaFunda: [225, 45, 115],
+  mosq:   [255, 255, 255], caule: [88, 165, 82], folha: [70, 150, 74],
+  papel:  [215, 165, 175], fita: [255, 70, 135],
+  mensagem: [255, 150, 195], mensagem2: [255, 250, 245]
+};
+
+// ---------- Utilidades ----------
+const { sin, cos, PI, min, max, abs, sqrt, floor, exp, pow, hypot } = Math;
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const lerp = (a, b, t) => a + (b - a) * t;
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const fase = (t, a, b) => { const x = clamp((t - a) / (b - a)); return x * x * (3 - 2 * x); };
+const pop = (t, a, b) => { const x = clamp((t - a) / (b - a)) - 1; return x <= -1 ? 0 : 1 + 2.2 * x * x * x + 1.2 * x * x; };
+const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = a => { const l = hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+const sorteio = semente => () => {
+  semente = semente + 0x6D2B79F5 | 0;
+  let t = Math.imul(semente ^ semente >>> 15, 1 | semente);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+};
+
+// Matrizes 3x3 em colunas [X, Y, Z]
+function olhar(d, giro = 0) {            // leva o eixo z local para a direção d
+  const Z = norm(d), X0 = norm(cross([0, 1, 0.001], Z)), Y0 = cross(Z, X0);
+  const c = cos(giro), s = sin(giro);
+  const X = add([X0[0]*c, X0[1]*c, X0[2]*c], Y0, s);
+  return [X, cross(Z, X), Z];
+}
+function aoLongo(d, frente) {            // leva o eixo x local para a direção d
+  const X = norm(d), Y = norm(cross(frente, X));
+  return [X, Y, cross(X, Y)];
+}
+
+// ---------- Malhas ----------
+class Malha {
+  constructor() { this.p = []; this.c = []; this.i = []; this.g = []; this.ng = 0; }
+  grade(nu, nv, f, qual) {                     // f(u,v) -> [x,y,z, r,g,b]
+    const base = this.p.length / 3;
+    for (let a = 0; a <= nu; a++) for (let b = 0; b <= nv; b++) {
+      const q = f(a / nu, b / nv);
+      this.p.push(q[0], q[1], q[2]); this.c.push(q[3], q[4], q[5]); this.g.push(this.ng + (qual ? qual(a / nu) : 0));
+    }
+    for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) {
+      const k = base + a * (nv + 1) + b;
+      this.i.push(k, k + 1, k + nv + 1, k + 1, k + nv + 2, k + nv + 1);
+    }
+    this.ng += qual ? qual(1) + 1 : 1;   // cada grade é uma peça (pétala, folha...)
+    return this;
+  }
+  fim() {
+    const p = this.p, n = new Float32Array(p.length), I = this.i;
+    for (let t = 0; t < I.length; t += 3) {
+      const a = I[t]*3, b = I[t+1]*3, c = I[t+2]*3;
+      const ux = p[b]-p[a], uy = p[b+1]-p[a+1], uz = p[b+2]-p[a+2];
+      const vx = p[c]-p[a], vy = p[c+1]-p[a+1], vz = p[c+2]-p[a+2];
+      const x = uy*vz-uz*vy, y = uz*vx-ux*vz, z = ux*vy-uy*vx;
+      for (const k of [a, b, c]) { n[k] += x; n[k+1] += y; n[k+2] += z; }
+    }
+    for (let k = 0; k < n.length; k += 3) {
+      const l = hypot(n[k], n[k+1], n[k+2]) || 1;
+      n[k] /= l; n[k+1] /= l; n[k+2] /= l;
+    }
+    this.n = n; this.p = new Float32Array(p); this.c = new Float32Array(this.c);
+    this.i = new Uint32Array(I);
+    return this;
+  }
+}
+const tinta = (cor, k) => [cor[0] * k, cor[1] * k, cor[2] * k];
+
+function fazLirio(b) {                   // b: 0 = botão, 1 = aberto
+  const m = new Malha();
+  for (let k = 0; k < 6; k++) {
+    const interna = k % 2, az = k * PI / 3, ca = cos(az), sa = sin(az);
+    const N = 14, L = interna ? 1 : 1.04, larg = interna ? 0.27 : 0.18;
+    const curva = [[0.035, 0]];          // linha central da pétala (raio, altura)
+    for (let s = 0; s < N; s++) {
+      const x = (s + .5) / N;
+      const aberto = 0.50 + 1.35 * pow(x, 0.9) + (interna ? 0 : 0.10);
+      const fechado = 0.17 * cos(PI * x);
+      const al = lerp(fechado, aberto, b), q = curva[s];
+      curva.push([q[0] + sin(al) * L / N, q[1] + cos(al) * L / N]);
+    }
+    m.grade(N, 8, (s, v) => {
+      const u = v * 2 - 1, [r, h] = curva[Math.round(s * N)];
+      const w = larg * lerp(0.42, 1, b) * pow(sin(PI * pow(min(s * 0.955 + 0.045, 1), 0.82)), 0.85);
+      const onda = 0.035 * b * u * u * sin(s * 11 + k * 2 + u * 2) * s;
+      const concha = lerp(-0.10, 0.07, b) * u * u * sin(PI * s);
+      const R = r + (b < 1 ? concha * (1 - b) : 0), H = h + concha * b + onda - (interna ? 0 : 0.03);
+      const T = w * u;
+      const nervura = 1 - 0.42 * exp(-u * u * 45) * sin(PI * min(1, s * 1.05));
+      const luz = nervura * lerp(0.80, 1.12, clamp(s * 2.2)) * (0.90 + 0.10 * abs(u));
+      const cor = tinta(mix(mix(COR.miolo, COR.lirio, clamp(s * 3.6)), COR.miolo, (1 - b) * 0.45), luz);
+      return [ca * R - sa * T, sa * R + ca * T, H, ...cor];
+    });
+  }
+  if (b > 0.35) {
+    const e = (b - 0.35) / 0.65;
+    for (let k = 0; k <= 6; k++) {       // 6 estames + pistilo
+      const pist = k === 6, az = k * PI / 3 + PI / 6, ab = pist ? 0.05 : 0.36 * e, L = (pist ? 0.74 : 0.62) * e;
+      const eixo = s => { const r = ab * s * (0.6 + 0.5 * s); return [cos(az) * r, sin(az) * r, 0.06 + L * s]; };
+      m.grade(5, 4, (s, v) => {
+        const q = eixo(s), g = v * 2 * PI, r = pist ? 0.022 : 0.015;
+        return [q[0] + cos(g) * r, q[1] + sin(g) * r, q[2], ...tinta(COR.miolo, 0.95)];
+      });
+      const q = eixo(1), cor = pist ? COR.miolo : COR.antera;
+      const tx = -sin(az), ty = cos(az), a = pist ? 0.04 : 0.09;
+      m.grade(4, 6, (s, v) => {
+        const g = v * 2 * PI, x = (s * 2 - 1) * a, r = 0.038 * sqrt(max(0, 1 - (s * 2 - 1) ** 2)) + 0.004;
+        return [q[0] + tx * x + cos(az) * cos(g) * r, q[1] + ty * x + sin(az) * cos(g) * r, q[2] + sin(g) * r, ...cor];
+      });
+    }
+  }
+  return m.fim();
+}
+
+function fazRosa(b, fina) {              // superfície espiral contínua em forma de rosa
+  const m = new Malha();
+  const abre = lerp(0.26, 1, b);
+  m.grade(fina ? 420 : 250, fina ? 16 : 10, (a, r) => {
+    const th = lerp(-2 * PI, 15 * PI, a);
+    const fi = PI / 2 * exp(-th / (8 * PI)) * abre;
+    const md = ((3.6 * th) % (2 * PI) + 2 * PI) % (2 * PI);
+    const X = 1 - 0.5 * pow(1.25 * pow(1 - md / PI, 2) - 0.25, 2);
+    const y = 1.95653 * r * r * pow(1.27689 * r - 1, 2) * sin(fi);
+    const R = X * (r * sin(fi) + y * cos(fi)), z = X * (r * cos(fi) - y * sin(fi));
+    const borda = pow(r, 1.9);
+    const cor = mix(mix(COR.rosaFunda, COR.rosa, clamp(r * 1.15)), COR.rosaClara, pow(r, 9) * 0.75);
+    return [R * sin(th), R * cos(th), z - 0.45, ...tinta(cor, (0.36 + 0.74 * borda) * (1 + 1.5 * a * a * r))];
+  }, a => floor(3.6 * 17 * a));
+  return m.fim();
+}
+
+function fazMosquitinho() {              // florzinha dobrada, como um pompom
+  const m = new Malha();
+  [[7, 1.0, 1.45], [6, 0.8, 0.95], [4, 0.6, 0.42]].forEach(([n, L, ab], c) => {
+    for (let k = 0; k < n; k++) {
+      const az = k / n * 2 * PI + c * 0.5, ca = cos(az), sa = sin(az);
+      m.grade(3, 4, (s, v) => {
+        const u = v * 2 - 1, w = 0.40 * L * pow(s, 0.7);
+        const corte = 1 - 0.18 * exp(-u * u * 9) * s;
+        const r = sin(ab) * L * s * corte, h = cos(ab) * L * s * corte + 0.12 * cos(u * 6) * s;
+        return [ca * r - sa * w * u, sa * r + ca * w * u, h, ...tinta(COR.mosq, 0.62 + 0.62 * s * s)];
+      });
+    }
+  });
+  m.g.fill(0); m.ng = 1;
+  return m.fim();
+}
+
+function fazFolha(larg, queda, onda) {
+  return new Malha().grade(10, 6, (s, v) => {
+    const u = v * 2 - 1, w = larg * pow(sin(PI * pow(s * 0.97 + 0.015, 0.8)), 0.9) * (1 + onda * sin(s * 40));
+    const veio = 1 - 0.45 * exp(-u * u * 30);
+    return [s, u * w, abs(u) * w * 0.55 - queda * s * s, ...tinta(COR.folha, veio * (0.8 + 0.2 * s))];
+  }).fim();
+}
+
+const cache = new Map();
+function malha(tipo, b = 1) {
+  const q = Math.round(clamp(b) * 40), chave = tipo + q;
+  if (!cache.has(chave)) cache.set(chave,
+    tipo === 'lirio' ? fazLirio(q / 40) : tipo === 'rosa' ? fazRosa(q / 40, true) :
+    tipo === 'rosinha' ? fazRosa(q / 40, false) : tipo === 'mosq' ? fazMosquitinho() :
+    tipo === 'folhaLirio' ? fazFolha(0.11, 0.28, 0) : tipo === 'folhaRosa' ? fazFolha(0.30, 0.15, 0.05) :
+    tipo === 'petala' ? new Malha().grade(6, 4, (s, v) => {
+      const u = v * 2 - 1, w = 0.5 * pow(sin(PI * pow(s * .96 + .02, 0.6)), 0.7);
+      return [s - .5, u * w, u * u * 0.22 + (s - .5) ** 2 * .7, ...tinta(COR.rosa, 0.8 + 0.2 * s)];
+    }).fim() : null);
+  return cache.get(chave);
+}
+
+// ---------- Rasterizador ----------
+const tela = document.getElementById('tela'), ctx = tela.getContext('2d');
+const mini = document.createElement('canvas'), mctx = mini.getContext('2d');
+const SX = 2, SY = 4;                    // amostras por caractere
+let cols, lins, W, H, buf, zb, ib, peca = 1, img, celW, celH, fonte, escala, cy, ruido;
+
+function ajustar() {
+  const dpr = min(window.devicePixelRatio || 1, 2);
+  const w = innerWidth, h = innerHeight;
+  tela.width = Math.round(w * dpr); tela.height = Math.round(h * dpr);
+  celH = max(7, min(min(w, h) / 116, 14)) * dpr;
+  fonte = `bold ${celH * 1.02}px Consolas, "DejaVu Sans Mono", Menlo, "Courier New", monospace`;
+  ctx.font = fonte;
+  celW = ctx.measureText('M'.repeat(100)).width / 100;
+  cols = Math.ceil(tela.width / celW); lins = Math.ceil(tela.height / celH);
+  W = cols * SX; H = lins * SY;
+  buf = new Float32Array(W * H * 3); zb = new Float32Array(W * H); ib = new Int32Array(W * H);
+  mini.width = cols; mini.height = lins;
+  img = mctx.createImageData(cols, lins);
+  const r = sorteio(7);
+  ruido = Float32Array.from({ length: cols * lins }, r);
+}
+let pxX, pxY;                            // amostras por unidade em x e y
+function camera(meiaLarg, meiaAlt, centroY) {
+  escala = min(tela.width / 2 / meiaLarg, tela.height / 2 / meiaAlt);
+  pxX = escala / celW * SX; pxY = escala / celH * SY; cy = centroY;
+}
+
+const LUZ = norm([-0.28, 0.48, 0.83]);
+let V = new Float32Array(6 * 8192);
+function triangulos(I, n, g) {
+  for (let t = 0; t < n; t += 3) {
+    const a = I[t] * 6, b = I[t+1] * 6, c = I[t+2] * 6;
+    const ax = V[a], ay = V[a+1], bx = V[b], by = V[b+1], cx = V[c], cyy = V[c+1];
+    const area = (bx - ax) * (cyy - ay) - (by - ay) * (cx - ax);
+    if (area > -1e-6 && area < 1e-6) continue;
+    const x0 = max(0, Math.ceil(min(ax, bx, cx) - .5)), x1 = min(W - 1, floor(max(ax, bx, cx) - .5));
+    const y0 = max(0, Math.ceil(min(ay, by, cyy) - .5)), y1 = min(H - 1, floor(max(ay, by, cyy) - .5));
+    const ia = 1 / area, id = peca + (g ? g[I[t]] : 0);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const X = x + .5, Y = y + .5;
+      const wb = ((X - ax) * (cyy - ay) - (Y - ay) * (cx - ax)) * ia;
+      const wc = ((bx - ax) * (Y - ay) - (by - ay) * (X - ax)) * ia;
+      const wa = 1 - wb - wc;
+      if (wa < -1e-4 || wb < -1e-4 || wc < -1e-4) continue;
+      const z = wa * V[a+2] + wb * V[b+2] + wc * V[c+2], k = y * W + x;
+      if (z <= zb[k]) continue;
+      zb[k] = z; ib[k] = id;
+      buf[k*3]   = wa * V[a+3] + wb * V[b+3] + wc * V[c+3];
+      buf[k*3+1] = wa * V[a+4] + wb * V[b+4] + wc * V[c+4];
+      buf[k*3+2] = wa * V[a+5] + wb * V[b+5] + wc * V[c+5];
+    }
+  }
+}
+let G = [[1,0,0],[0,1,0],[0,0,1]];       // rotação global (o buquê gira de leve)
+const girar = p => [
+  G[0][0]*p[0] + G[1][0]*p[1] + G[2][0]*p[2],
+  G[0][1]*p[0] + G[1][1]*p[1] + G[2][1]*p[2],
+  G[0][2]*p[0] + G[1][2]*p[1] + G[2][2]*p[2]];
+function vertice(k, x, y, z, nx, ny, nz, r, g, b) {
+  if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const l = 0.24 + 0.86 * pow(max(0, nx * LUZ[0] + ny * LUZ[1] + nz * LUZ[2]), 1.5);
+  k *= 6;
+  V[k] = W / 2 + x * pxX; V[k+1] = H / 2 - (y - cy) * pxY; V[k+2] = z;
+  V[k+3] = r * l; V[k+4] = g * l; V[k+5] = b * l;
+}
+function desenhar(m, pos, s, R, brilho = 1) {
+  if (s <= 0.0005) return;
+  const P = girar(pos), [X, Y, Z] = R.map(girar), p = m.p, n = m.n, c = m.c, N = p.length / 3;
+  if (V.length < N * 6) V = new Float32Array(N * 6);
+  for (let i = 0, j = 0; i < N; i++, j += 3) {
+    const a = p[j], b = p[j+1], d = p[j+2], e = n[j], f = n[j+1], g = n[j+2];
+    vertice(i,
+      P[0] + s * (X[0]*a + Y[0]*b + Z[0]*d), P[1] + s * (X[1]*a + Y[1]*b + Z[1]*d), P[2] + s * (X[2]*a + Y[2]*b + Z[2]*d),
+      X[0]*e + Y[0]*f + Z[0]*g, X[1]*e + Y[1]*f + Z[1]*g, X[2]*e + Y[2]*f + Z[2]*g,
+      c[j] * brilho, c[j+1] * brilho, c[j+2] * brilho);
+  }
+  triangulos(m.i, m.i.length, m.g); peca += m.ng;
+}
+const IT = new Uint32Array(12 * 64);
+for (let a = 0, t = 0; a < 64; a++) for (let b = 0; b < 2; b++) {
+  const k = a * 3 + b; IT.set([k, k+1, k+3, k+1, k+4, k+3], t); t += 6;
+}
+function tubo(pts, raio, cor) {
+  const q = pts.map(girar), n = q.length, r = max(raio, 0.75 / pxX);
+  for (let i = 0; i < n; i++) {
+    const a = q[max(0, i - 1)], b = q[min(n - 1, i + 1)], l = hypot(b[0]-a[0], b[1]-a[1]) || 1;
+    const nx = -(b[1]-a[1]) / l, ny = (b[0]-a[0]) / l, p = q[i];
+    for (let j = -1; j <= 1; j++)
+      vertice(i*3 + j + 1, p[0] + nx*r*j, p[1] + ny*r*j, p[2] + (j ? 0 : r), nx*j, ny*j, j ? 0.15 : 1, ...cor);
+  }
+  triangulos(IT, (n - 1) * 12); peca++;
+}
+
+// ---------- Buffer -> caracteres ----------
+const cel = [];
+function imprimir(apagar) {
+  // contorno: escurece o que está logo atrás de uma borda, separando as pétalas
+  for (let y = 2; y < H - 2; y++) for (let x = 1; x < W - 1; x++) {
+    const k = y * W + x, z = zb[k], id = ib[k];
+    if (z < -50) continue;
+    let f = 0;
+    for (const v of [k - 1, k + 1, k - W, k + W, k - 2 * W, k + 2 * W]) {
+      const dz = zb[v] - z;
+      if (dz > 0.07 || (dz > 0.004 && ib[v] !== id)) f++;
+    }
+    if (f) { const e = f > 1 ? 0.06 : 0.16; buf[k*3] *= e; buf[k*3+1] *= e; buf[k*3+2] *= e; }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, tela.width, tela.height);
+  ctx.font = fonte; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff';
+  const D = img.data, NR = RAMPA.length - 1;
+  for (let l = 0; l < lins; l++) {
+    let linha = '';
+    for (let c = 0; c < cols; c++) {
+      let r = 0, g = 0, b = 0, cob = 0, masc = 0;
+      for (let j = 0; j < SY; j++) for (let i = 0; i < SX; i++) {
+        const k = (l * SY + j) * W + c * SX + i;
+        if (zb[k] > -50) { cob++; masc |= 1 << (j * SX + i); r += buf[k*3]; g += buf[k*3+1]; b += buf[k*3+2]; }
+      }
+      const o = l * cols + c, d = o * 4;
+      const sobra = apagar > 0 ? (ruido[o] * 0.85 + 0.15 - apagar * 1.15) : 1;
+      if (!cob || sobra <= 0) { linha += ' '; D[d+3] = 0; continue; }
+      r /= cob; g /= cob; b /= cob;
+      const m = max(r, g, b, 1), luz = clamp(m / 250);
+      let ch;
+      if (sobra < 0.12) ch = ".:*'+"[floor(ruido[o] * 977) % 5];
+      else if (cob <= 5) {                // borda: o caractere segue o formato
+        const n = q => { let t = 0; for (; q; q &= q - 1) t++; return t; };
+        const se = n(masc & 0x05), sd = n(masc & 0x0A), ie = n(masc & 0x50), id = n(masc & 0xA0);
+        if (se + id - sd - ie >= 2 && (se === 0 || id === 0)) ch = '/';
+        else if (sd + ie - se - id >= 2 && (sd === 0 || ie === 0)) ch = '\\';
+        else if (ie + id - se - sd >= 3) ch = cob > 3 ? '_' : '.';
+        else if (se + sd - ie - id >= 3) ch = cob > 3 ? '"' : "'";
+        else if (se + ie === 0 || sd + id === 0) ch = '|';
+        else if (se + id === 0) ch = '/';
+        else if (sd + ie === 0) ch = '\\';
+        else ch = RAMPA[max(1, Math.round(pow(luz, 0.9) * NR * 0.7))];
+      } else ch = RAMPA[max(1, Math.round(pow(luz, 1.05) * NR))];
+      linha += ch;
+      const k = (0.24 + 0.76 * pow(luz, 1.15)) * 255 / m * (apagar > 0 ? clamp(0.35 + sobra) : 1);
+      D[d] = r * k; D[d+1] = g * k; D[d+2] = b * k; D[d+3] = 255;
+    }
+    ctx.fillText(linha, 0, l * celH);
+  }
+  // pinta as letras com a cor de cada célula e põe o fundo preto atrás
+  mctx.putImageData(img, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(mini, 0, 0, cols * celW, lins * celH);
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, tela.width, tela.height);
+}
+
+// ---------- Plantas ----------
+const bez = (a, b, c, t) => [0, 1, 2].map(k => (1-t)*(1-t)*a[k] + 2*t*(1-t)*b[k] + t*t*c[k]);
+
+function haste(f, t) {                    // caule que cresce, folhas e flor que desabrocha
+  const g = fase(t, f.t0, f.t0 + 2.6);
+  if (g <= 0) return;
+  const vento = sin(t * 0.9 + f.x * 3) * 0.022 + sin(t * 1.7 + f.x) * 0.008;
+  const topo = [f.x + vento, f.y + sin(t * 1.1 + f.x) * 0.006, f.z];
+  const base = [f.bx, -1.9, f.z - 0.35], meio = [f.bx + (f.x - f.bx) * 0.25 + f.curva, f.y - 0.75, f.z - 0.35];
+  const ponta = add(topo, norm(f.dir), -f.s * f.recuo);
+  const pts = [];
+  for (let i = 0; i <= 24; i++) pts.push(bez(base, meio, ponta, g * i / 24));
+  tubo(pts, 0.019, COR.caule);
+  for (const [q, lado, tam] of f.folhas) {
+    const e = pop(g, q + 0.04, q + 0.34);
+    if (e <= 0) continue;
+    const p = bez(base, meio, ponta, q), sobe = f.tipo === 'lirio' ? 0.95 : 0.35;
+    const R = aoLongo([lado, sobe + sin(t * 1.2 + q * 9) * 0.04, 0.35], [-lado * 0.35, 0.55, 0.75]);
+    desenhar(malha(f.tipo === 'lirio' ? 'folhaLirio' : 'folhaRosa'), p, tam * e, R);
+  }
+  const b = fase(t, f.t0 + 1.9, f.t0 + 5.4);
+  const p = add(bez(base, meio, ponta, g), norm(f.dir), f.s * f.recuo * g);
+  const dir = add([0, 1 - b, 0.25 * (1 - b)], [f.dir[0] + vento * 2, f.dir[1], f.dir[2]], lerp(0.5, 1, b));
+  desenhar(malha(f.tipo, b), p, f.s * fase(g, 0.35, 1) * lerp(0.72, 1, b), olhar(dir, f.giro + t * 0.012));
+}
+
+const LIRIOS = [
+  { x: 0.02, y: 0.36, z: 0.35, s: 0.70, bx: 0.10, curva: 0.05, dir: [0.06, 0.30, 1], giro: 0.3, t0: 0.2, folhas: [[0.42, 1, .55], [0.55, -1, .5]] },
+  { x: -0.94, y: 0.05, z: 0.0, s: 0.54, bx: -0.45, curva: -0.08, dir: [-0.45, 0.28, 1], giro: 0.9, t0: 0.9, folhas: [[0.5, -1, .5], [0.62, 1, .4]] },
+  { x: 0.96, y: 0.0, z: 0.0, s: 0.54, bx: 0.50, curva: 0.08, dir: [0.48, 0.34, 1], giro: 0.1, t0: 1.4, folhas: [[0.5, 1, .5], [0.62, -1, .36]] }
+].map(f => ({ ...f, tipo: 'lirio', recuo: 0 }));
+const ROSAS = [
+  { x: 0.0, y: 0.40, z: 0.35, s: 0.56, bx: -0.06, curva: -0.06, dir: [0.05, 0.50, 1], giro: 0, t0: 0.2, folhas: [[0.46, 1, .42], [0.56, -1, .40]] },
+  { x: -0.92, y: 0.02, z: 0.0, s: 0.46, bx: -0.50, curva: -0.06, dir: [-0.40, 0.62, 1], giro: 1.7, t0: 0.9, folhas: [[0.50, -1, .38], [0.60, 1, .34]] },
+  { x: 0.92, y: 0.08, z: 0.0, s: 0.46, bx: 0.52, curva: 0.06, dir: [0.40, 0.58, 1], giro: 3.1, t0: 1.4, folhas: [[0.50, 1, .38], [0.60, -1, .34]] }
+].map(f => ({ ...f, tipo: 'rosa', recuo: 0.3 }));
+
+function ramos(semente, base, dir, comp, nivel, filhos, abre, t0) {
+  const rnd = sorteio(semente), segs = [], flores = [];
+  (function cresce(p, d, L, n, t) {
+    const fim = add(p, d, L), dt = 0.25 + L * 1.5;
+    segs.push({ a: p, b: fim, t, dt, r: 0.004 + n * 0.0025 });
+    if (n === 0) {
+      flores.push({ p: fim, t: t + dt + rnd() * 1.3, s: 0.8 + rnd() * 0.5, giro: rnd() * 6, dir: [d[0] * .7, d[1] * .4 + .2, 1] });
+      return;
+    }
+    for (let k = 0; k < filhos; k++) {
+      const az = (k + rnd() * 0.7) / filhos * 2 * PI + n, q = abre * (0.65 + rnd() * 0.6);
+      cresce(fim, norm(add(d, [cos(az) * q, 0.10 + sin(az) * q * 0.35, sin(az) * q])), L * (0.60 + rnd() * 0.25), n - 1, t + dt * 0.85);
+    }
+  })(base, norm(dir), comp, nivel, t0);
+  return { segs, flores };
+}
+function ramo(r, t, tam, vento) {
+  const bal = p => { const k = (p[1] + 1.4) * vento; return [p[0] + sin(t * 0.9 + p[0] * 1.5) * k, p[1] + sin(t * 1.3 + p[0] * 4) * k * .25, p[2]]; };
+  for (const s of r.segs) {
+    const g = fase(t, s.t, s.t + s.dt);
+    if (g > 0) tubo([bal(s.a), bal(add(s.a, add(s.b, s.a, -1), g))], s.r, tinta(COR.caule, 1.15));
+  }
+  for (const f of r.flores) {
+    const e = pop(t, f.t, f.t + 0.8);
+    if (e > 0) desenhar(malha('mosq'), bal(f.p), tam * f.s * e, olhar(f.dir, f.giro), 0.94 + 0.06 * sin(t * 2 + f.giro * 3));
+  }
+}
+const MOSQ = [
+  ramos(11, [0.02, -1.7, 0.1], [0.0, 1, 0], 1.02, 3, 3, 0.62, 0.1),
+  ramos(23, [-0.40, -1.7, -0.1], [-0.36, 1, 0], 0.84, 3, 3, 0.58, 0.5),
+  ramos(37, [0.40, -1.7, -0.1], [0.36, 1, 0], 0.84, 3, 3, 0.58, 0.8)
+];
+
+// ---------- Buquê ----------
+const NO = [0, -0.66, 0];                 // ponto onde a fita amarra
+const BUQUE = [
+  ['lirio', -0.46, 0.56, 0.24, 0.50, 0.2], ['lirio', 0.50, 0.50, 0.26, 0.50, 0.75], ['lirio', 0.02, 1.02, 0.02, 0.47, 0.5],
+  ['rosinha', 0.01, 0.34, 0.50, 0.33, 0], ['rosinha', -0.74, 0.08, 0.22, 0.29, 1], ['rosinha', 0.78, 0.04, 0.22, 0.29, 2],
+  ['rosinha', -0.35, -0.04, 0.46, 0.30, 3], ['rosinha', 0.37, -0.07, 0.47, 0.30, 4],
+  ['rosinha', -0.60, 1.02, -0.12, 0.27, 5], ['rosinha', 0.64, 0.98, -0.12, 0.27, 6]
+].map(([tipo, x, y, z, s, giro], i) => ({ tipo, p: [x, y, z], s, giro, t0: 1.0 + i * 0.33 }));
+const RAMINHOS = [[-1.08, 0.40, -.1], [-1.02, 0.76, -.15], [-0.32, 1.36, -.15], [0.36, 1.34, -.15], [1.06, 0.74, -.15], [1.12, 0.36, -.1],
+  [0.0, 0.70, 0.05], [-0.88, 1.16, -.2], [0.92, 1.12, -.2]]
+  .map((q, i) => ramos(100 + i * 7, add(q, norm(add(q, NO, -1)), -0.30), add(q, NO, -1), 0.19, 2, 3, 0.75, 4.4 + i * 0.16));
+const FOLHAS_B = [[-1, .55, .62], [1, .5, .62], [-1, 1.5, .62], [1, 1.45, .62], [-1, .12, .5], [1, .08, .5], [-.25, 2, .6], [.3, 2, .6]];
+
+const PAPEL = new Malha().grade(84, 10, (a, v) => {
+  const fi = a * 2 * PI, frente = (1 + sin(fi)) / 2;
+  const alt = lerp(1.18, 0.50, pow(frente, 0.8)) + 0.07 * abs(sin(fi * 3.5));
+  const prega = 1 + 0.07 * sin(fi * 14) * (1 - v * 0.4), r = (0.075 + 0.80 * pow(v, 0.85)) * prega;
+  return [cos(fi) * r, NO[1] + v * alt, sin(fi) * r * 0.62, ...tinta(COR.papel, 0.95 + 0.35 * v)];
+}).grade(60, 4, (a, v) => {
+  const fi = a * 2 * PI, r = (0.075 + 0.17 * v) * (1 + 0.14 * sin(fi * 10) * v);
+  return [cos(fi) * r, NO[1] - v * 0.30, sin(fi) * r * 0.8, ...tinta(COR.papel, 1.1 - 0.2 * v)];
+}).fim();
+const LACO = new Malha();
+for (const l of [-1, 1]) {
+  LACO.grade(12, 8, (u, v) => {           // alças
+    const w = v * 2 - 1;
+    return [l * (0.02 + u * 0.31), w * 0.135 * pow(sin(PI * min(1, pow(u * .95 + .02, 1.3))), 0.75) + 0.07 * u, 0.13 + 0.07 * sin(PI * u) * (1 - w * w),
+      ...tinta(COR.fita, 0.50 + 0.75 * clamp(u * 2.2) * (0.75 + 0.25 * abs(w)))];
+  }).grade(12, 3, (s, v) => {             // pontas
+    const w = v * 2 - 1;
+    return [l * (0.02 + s * 0.17 + 0.03 * sin(s * 6)) + w * 0.036, -0.03 - s * 0.42 + abs(w) * -0.04 * s, 0.14 + 0.03 * sin(s * 9), ...tinta(COR.fita, 0.75 + 0.2 * sin(s * 9))];
+  });
+}
+LACO.grade(8, 6, (s, v) => {              // nó
+  const a = s * PI * 2, b = (v - .5) * PI;
+  return [cos(a) * cos(b) * 0.052, sin(b) * 0.06, 0.17 + sin(a) * cos(b) * 0.05, ...tinta(COR.fita, 1.3)];
+}).grade(24, 2, (s, v) => {               // faixa
+  const a = s * PI * 2; return [cos(a) * 0.10, (v - .5) * 0.085, sin(a) * 0.10, ...tinta(COR.fita, 0.8)];
+}).fim();
+const ID = [[1,0,0],[0,1,0],[0,0,1]];
+
+function buque(t) {
+  const a = sin(t * 0.45) * 0.16;
+  G = [[cos(a), 0, -sin(a)], [0, 1, 0], [sin(a), 0, cos(a)]];
+  const pa = fase(t, 0.1, 1.8);
+  desenhar(PAPEL, [0, NO[1] * (1 - pa), 0], pa, ID, 1.15);
+  for (let i = 0; i < 9; i++) {           // cabos abaixo da fita
+    const x = (i - 4) / 4, g = fase(t, 0.6 + i * 0.1, 1.8 + i * 0.1);
+    tubo([NO, add(NO, [x * 0.17, -0.44 - 0.04 * cos(i * 4), 0.07 * sin(i * 2.4)], g)], 0.014, COR.caule);
+  }
+  for (const [x, y, s] of FOLHAS_B) {
+    const e = pop(t, 3.6, 4.8); if (e <= 0) continue;
+    const d = norm([x, y * 0.9, 0.1]);
+    desenhar(malha('folhaRosa'), [d[0] * 0.55, 0.28 + d[1] * 0.50, -0.12], s * 0.85 * e, aoLongo(d, [0, 0.4, 1]));
+  }
+  for (const f of BUQUE) {
+    const g = fase(t, f.t0, f.t0 + 1.4); if (g <= 0) continue;
+    const b = fase(t, f.t0 + 0.5, f.t0 + 2.8), bal = sin(t * 1.1 + f.giro) * 0.008;
+    const p = add(NO, add(f.p, NO, -1), g); p[0] += bal;
+    tubo([NO, add(p, [0, -0.08, -0.12])], 0.014, COR.caule);
+    const d = [f.p[0] * 0.5 + bal * 3, (f.p[1] - 0.05) * 0.5 + 0.08, 0.9];
+    desenhar(malha(f.tipo, b), p, f.s * lerp(0.35, 1, g) * lerp(0.75, 1, b), olhar(d, f.giro + bal), 1.2);
+  }
+  for (const r of RAMINHOS) ramo(r, t, 0.056, 0.004);
+  const l = pop(t, 6.2, 7.2);
+  if (l > 0) desenhar(LACO, NO, l, ID);
+  G = ID;
+  if (t > 8) for (let i = 0; i < 12; i++) { // pétalas caindo devagar (somem antes da mensagem)
+    const per = 11 + (i * 7 % 5), q = (t - 8 - i * 0.9) / per; if (q < 0) continue;
+    const u = q % 1, lado = i % 2 ? 1 : -1;
+    const x = lado * (1.25 + (i * 0.37 + floor(q) * 0.21) % 0.9) + sin(u * 9 + i) * 0.12;
+    desenhar(malha('petala'), [x, 1.7 - u * 2.85, -0.6], 0.085 * (1 - fase(u, 0.82, 1)), olhar([sin(t * 0.9 + i), cos(t * 0.7 + i * 2), 0.8], t * 0.5 + i), 0.85);
+  }
+}
+
+// ---------- Mensagem ----------
+const papelTxt = document.createElement('canvas'), tctx = papelTxt.getContext('2d', { willReadFrequently: true });
+const LETRA1 = 'italic bold 100px Georgia, "Times New Roman", serif', LETRA2 = '100px Verdana, "DejaVu Sans", Arial, sans-serif';
+function escrever(texto, letra, base, corpo, cor, g) { // g: 0 a 1, escrito da esquerda para a direita
+  if (g <= 0) return;
+  if (papelTxt.width !== W || papelTxt.height !== H) { papelTxt.width = W; papelTxt.height = H; }
+  tctx.setTransform(1, 0, 0, 1, 0, 0);
+  tctx.clearRect(0, 0, W, H);
+  tctx.font = letra;
+  tctx.letterSpacing = letra === LETRA2 ? '14px' : '3px';
+  const larg = tctx.measureText(texto).width / 100;
+  corpo = min(corpo, 0.92 * W / pxX / larg);
+  tctx.setTransform(corpo * pxX / 100, 0, 0, corpo * pxY / 100, W / 2, H / 2 - (base - cy) * pxY);
+  tctx.textAlign = 'center'; tctx.fillStyle = '#fff';
+  tctx.fillText(texto, 0, 0);
+  const meia = larg * corpo * pxX / 2 + 4, x0 = max(0, floor(W / 2 - meia)), x1 = min(W, floor(W / 2 - meia + 2 * meia * g));
+  const y0 = max(0, floor(H / 2 - (base + corpo - cy) * pxY)), y1 = min(H, Math.ceil(H / 2 - (base - corpo * 0.35 - cy) * pxY));
+  if (x1 <= x0 || y1 <= y0) return;
+  const d = tctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+  for (let y = y0, j = 3; y < y1; y++) for (let x = x0; x < x1; x++, j += 4) {
+    if (d[j] < 110) continue;
+    const k = y * W + x;
+    zb[k] = 5; ib[k] = -1;
+    buf[k*3] = cor[0]; buf[k*3+1] = cor[1]; buf[k*3+2] = cor[2];
+  }
+}
+
+// ---------- Linha do tempo ----------
+const INICIO = [0, DURACAO[0], DURACAO[0] + DURACAO[1], DURACAO[0] + DURACAO[1] + DURACAO[2]];
+function quadro(T) {
+  buf.fill(0); zb.fill(-100); peca = 1;
+  let c = 3; while (c > 0 && T < INICIO[c]) c--;
+  const t = T - INICIO[c], apagar = c < 3 ? clamp((t - DURACAO[c] + 1.4) / 1.3) : 0;
+  if (c === 0) { camera(1.55, 1.15, 0.0); LIRIOS.forEach(f => haste(f, t)); }
+  else if (c === 1) { camera(1.5, 1.12, 0.0); ROSAS.forEach(f => haste(f, t)); }
+  else if (c === 2) { camera(1.5, 1.25, 0.1); MOSQ.forEach(r => ramo(r, t, 0.070, 0.012)); }
+  else {                                 // a câmera se afasta e abre espaço para a mensagem
+    const m = fase(t, 7.6, 9.8);
+    camera(1.36, lerp(1.42, 2.2, m), lerp(0.18, -0.60, m));
+    buque(t);
+    escrever(MENSAGEM[0], LETRA1, -1.74, 0.62, COR.mensagem, fase(t, 9.4, 12));
+    escrever(MENSAGEM[1], LETRA2, -2.18, 0.34, COR.mensagem2, fase(t, 12, 14));
+    escrever(MENSAGEM[2], LETRA1, -2.62, 0.38, COR.mensagem, fase(t, 14.2, 16));
+  }
+  imprimir(apagar);
+}
+
+ajustar();
+// #t=12 congela a animação no segundo 12 (útil para tirar uma foto da tela)
+const congelado = /#t=([\d.]+)/.exec(location.hash);
+let zero = performance.now(), ultimo = 0;
+function laco(agora) {
+  requestAnimationFrame(laco);
+  if (agora - ultimo < 30) return;        // ~30 quadros por segundo
+  ultimo = agora;
+  quadro(max(0, (agora - zero) / 1000));
+}
+addEventListener('resize', () => { ajustar(); if (congelado) quadro(+congelado[1]); });
+if (congelado) quadro(+congelado[1]);
+else {
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key >= '1' && e.key <= '4') zero = performance.now() - INICIO[e.key - 1] * 1000;
+    if (e.key === 'r' || e.key === 'R') zero = performance.now();
+  });
+  requestAnimationFrame(laco);
+}
+</script>
+</body>
+</html>
